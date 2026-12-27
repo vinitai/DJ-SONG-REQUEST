@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DJ Song Requests</title>
+<style>
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  padding: 25px 15px;
+  font-family: Arial, sans-serif;
+  background: linear-gradient(135deg, #100b27, #251052, #090b19);
+  color: white;
+  min-height: 100vh;
+}
+
+.container {
+  max-width: 500px;
+  margin: 20px auto;
+  padding: 25px;
+  background: #19152c;
+  border: 1px solid #45356c;
+  border-radius: 20px;
+  box-shadow: 0 10px 40px #0008;
+}
+
+h1 {
+  text-align: center;
+  color: #d9a7ff;
+  margin-bottom: 8px;
+}
+
+h2 {
+  font-size: 16px;
+  margin: 0 0 10px;
+  color: #e1baff;
+}
+
+.subtitle {
+  text-align: center;
+  color: #b9b0ca;
+  margin-bottom: 20px;
+}
+
+label {
+  display: block;
+  margin: 17px 0 8px;
+  font-weight: bold;
+}
+
+input {
+  width: 100%;
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid #574878;
+  background: #29233e;
+  color: white;
+  font-size: 16px;
+}
+
+button {
+  padding: 13px;
+  border: none;
+  border-radius: 10px;
+  background: #a855f7;
+  color: white;
+  font-size: 15px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.search-button, .submit-button {
+  width: 100%;
+  margin-top: 12px;
+}
+
+button:disabled { opacity: 0.55; cursor: default; }
+
+.board {
+  background: #120e22;
+  border: 1px solid #45356c;
+  border-radius: 14px;
+  padding: 14px;
+  margin-bottom: 18px;
+}
+
+.now {
+  background: #203d35;
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 10px;
+}
+
+.now strong, .queue-item strong { display: block; }
+
+.queue-item, .recent-item {
+  padding: 8px 0;
+  border-top: 1px solid #3a3158;
+  font-size: 14px;
+}
+
+.muted { color: #b9b0ca; font-size: 13px; }
+
+.song {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px;
+  background: #29233e;
+  border-radius: 10px;
+  margin-top: 12px;
+}
+
+.song img {
+  width: 95px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 7px;
+  background: #111;
+}
+
+.song-info { flex: 1; font-size: 13px; }
+
+.song button {
+  margin-top: 8px;
+  padding: 8px 12px;
+}
+
+#results { margin-top: 15px; }
+
+#message, #myRequest {
+  text-align: center;
+  margin-top: 18px;
+  line-height: 1.5;
+}
+
+.footer {
+  text-align: center;
+  color: #a99fba;
+  font-size: 12px;
+  margin-top: 22px;
+}
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>🎧 DJ SONG REQUEST</h1>
+  <p class="subtitle">Apni favourite song ki request bhejo!</p>
+
+  <section class="board" aria-live="polite">
+    <h2>Live queue</h2>
+    <div id="nowPlaying" class="muted">Waiting for the DJ...</div>
+    <div id="upNext"></div>
+    <div id="recentlyPlayed"></div>
+  </section>
+
+  <label for="guestName">Your Name</label>
+  <input id="guestName" maxlength="60" placeholder="Enter your name" autocomplete="name">
+
+  <label for="search">Search Your Song on YouTube</label>
+  <input id="search" maxlength="200" placeholder="Song name or artist">
+
+  <button class="search-button" id="searchButton" type="button">🔍 Search Songs</button>
+  <div id="results"></div>
+
+  <label for="youtubeLink">Or Paste YouTube Link</label>
+  <input id="youtubeLink" maxlength="500" placeholder="https://youtube.com/watch?v=..." inputmode="url">
+
+  <label for="songTitle">Song Name</label>
+  <input id="songTitle" maxlength="200" placeholder="Enter song name">
+
+  <label for="dedication">Dedication <span class="muted">(optional)</span></label>
+  <input id="dedication" maxlength="200" placeholder="Play this for...">
+
+  <button class="submit-button" id="submitButton" type="button">🎵 Send Song Request</button>
+  <div id="message"></div>
+  <div id="myRequest"></div>
+  <div class="footer">Your song • Your vibe • Our DJ 🎶</div>
+</div>
+<script>
+const guestNameInput = document.getElementById("guestName");
+const searchInput = document.getElementById("search");
+const results = document.getElementById("results");
+const message = document.getElementById("message");
+const myRequest = document.getElementById("myRequest");
+const searchButton = document.getElementById("searchButton");
+const submitButton = document.getElementById("submitButton");
+let selectedSong = null;
+let myRequestId = sessionStorage.getItem("djRequestId") || "";
+
+searchInput.addEventListener("keydown", event => {
+  if (event.key === "Enter") searchSongs();
+});
+
+searchButton.addEventListener("click", searchSongs);
+submitButton.addEventListener("click", submitRequest);
+
+async function searchSongs() {
+  const query = searchInput.value.trim();
+
+  if (!query) {
+    message.textContent = "Please enter a song name.";
+    return;
+  }
+
+  searchButton.disabled = true;
+  results.textContent = "Searching YouTube...";
+  message.textContent = "";
+
+  try {
+    const response = await fetch("/api/search?q=" + encodeURIComponent(query));
+    const songs = await response.json();
+    if (!response.ok) throw new Error(songs.error || "Search failed");
+    if (!Array.isArray(songs)) throw new Error("Search failed");
+
+    results.innerHTML = "";
+
+    if (!songs.length) {
+      results.textContent = "No songs found.";
+      return;
+    }
+
+    songs.forEach(song => {
+      const div = document.createElement("div");
+      div.className = "song";
+
+      const info = document.createElement("div");
+      info.className = "song-info";
+
+      const title = document.createElement("strong");
+      title.textContent = song.title;
+
+      const duration = document.createElement("div");
+      duration.textContent = song.duration ? "Duration: " + song.duration : "";
+
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "Select Song";
+      button.onclick = () => {
+        selectedSong = song;
+        document.getElementById("songTitle").value = song.title;
+        document.getElementById("youtubeLink").value = song.url;
+        message.textContent = "Selected: " + song.title;
+      };
+
+      info.append(title, duration, button);
+      if (song.thumbnail) {
+        const img = document.createElement("img");
+        img.alt = "";
+        img.src = song.thumbnail;
+        div.append(img, info);
+      } else {
+        div.append(info);
+      }
+      results.appendChild(div);
+    });
+  } catch (error) {
+    results.textContent = error.message || "YouTube search failed. Please try again.";
+  } finally {
+    searchButton.disabled = false;
+  }
+}
+
+async function submitRequest() {
+  const guestName = guestNameInput.value.trim();
+  const title = document.getElementById("songTitle").value.trim();
+  const url = document.getElementById("youtubeLink").value.trim();
+  const dedication = document.getElementById("dedication").value.trim();
+
+  if (!guestName || !title || !url) {
+    message.textContent = "Please enter your name, the song name, and a YouTube link.";
+    return;
+  }
+
+  submitButton.disabled = true;
+
+  try {
+    const response = await fetch("/api/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        guestName,
+        title,
+        url,
+        message: dedication
+      })
+    });
+
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Request failed");
+
+    myRequestId = result.request.id;
+    sessionStorage.setItem("djRequestId", myRequestId);
+    message.textContent = "Request sent. The DJ will review it.";
+    document.getElementById("youtubeLink").value = "";
+    document.getElementById("songTitle").value = "";
+    document.getElementById("dedication").value = "";
+    searchInput.value = "";
+    results.innerHTML = "";
+    selectedSong = null;
+    await refreshMyRequest();
+    await refreshBoard();
+  } catch (error) {
+    message.textContent = error.message || "Could not send the request.";
+  } finally {
+    submitButton.disabled = false;
+  }
+}
+
+function statusLabel(status, position) {
+  if (status === "pending" && position) return "Waiting · position " + position;
+  if (status === "pending") return "Waiting for the DJ";
+  if (status === "approved") return "Approved · coming up";
+  if (status === "playing") return "Playing now";
+  if (status === "played") return "Played";
+  if (status === "rejected") return "Not playing this one";
+  return status;
+}
+
+async function refreshMyRequest() {
+  if (!myRequestId) {
+    myRequest.textContent = "";
+    return;
+  }
+
+  try {
+    const response = await fetch("/api/requests/" + encodeURIComponent(myRequestId) + "/public");
+    if (response.status === 404) {
+      sessionStorage.removeItem("djRequestId");
+      myRequestId = "";
+      myRequest.textContent = "";
+      return;
+    }
+
+    const data = await response.json();
+    if (!response.ok) return;
+    myRequest.textContent = "Your request: " + data.title + " — " + statusLabel(data.status, data.position);
+  } catch (error) {
+    myRequest.textContent = "";
+  }
+}
+
+function addLine(parent, className, title, detail) {
+  const row = document.createElement("div");
+  row.className = className;
+  const strong = document.createElement("strong");
+  strong.textContent = title;
+  const small = document.createElement("div");
+  small.className = "muted";
+  small.textContent = detail;
+  row.append(strong, small);
+  parent.appendChild(row);
+}
+
+async function refreshBoard() {
+  const nowPlaying = document.getElementById("nowPlaying");
+  const upNext = document.getElementById("upNext");
+  const recentlyPlayed = document.getElementById("recentlyPlayed");
+
+  try {
+    const response = await fetch("/api/board");
+    const board = await response.json();
+    if (!response.ok) return;
+
+    nowPlaying.className = board.nowPlaying ? "now" : "muted";
+    nowPlaying.textContent = "";
+
+    if (board.nowPlaying) {
+      const label = document.createElement("div");
+      label.className = "muted";
+      label.textContent = "Now playing";
+      const title = document.createElement("strong");
+      title.textContent = board.nowPlaying.title;
+      const guest = document.createElement("div");
+      guest.textContent = board.nowPlaying.guestName;
+      nowPlaying.append(label, title, guest);
+    } else {
+      nowPlaying.textContent = "Nothing is playing right now.";
+    }
+
+    upNext.innerHTML = "";
+    recentlyPlayed.innerHTML = "";
+
+    if (board.upNext && board.upNext.length) {
+      const heading = document.createElement("div");
+      heading.className = "muted";
+      heading.textContent = "Up next";
+      upNext.appendChild(heading);
+      board.upNext.forEach(item => {
+        addLine(
+          upNext,
+          "queue-item",
+          item.title,
+          item.guestName + (item.status === "approved" ? " · approved" : " · waiting")
+        );
+      });
+    }
+
+    if (board.recentlyPlayed && board.recentlyPlayed.length) {
+      const heading = document.createElement("div");
+      heading.className = "muted";
+      heading.textContent = "Recently played";
+      recentlyPlayed.appendChild(heading);
+      board.recentlyPlayed.forEach(item => {
+        addLine(recentlyPlayed, "recent-item", item.title, item.guestName);
+      });
+    }
+  } catch (error) {
+    nowPlaying.textContent = "Live queue will appear when the server is reachable.";
+  }
+}
+
+refreshBoard();
+refreshMyRequest();
+setInterval(() => {
+  refreshBoard();
+  refreshMyRequest();
+}, 4000);
+</script>
+</body>
+</html>

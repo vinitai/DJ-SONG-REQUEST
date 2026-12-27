@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>DJ Control Dashboard</title>
+<style>
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  padding: 20px;
+  font-family: Arial, sans-serif;
+  background: #100b20;
+  color: white;
+}
+
+header { text-align: center; padding: 10px 20px 0; }
+h1 { color: #d8a2ff; margin-bottom: 6px; }
+h2 { font-size: 18px; margin: 0 0 12px; }
+
+.layout {
+  max-width: 980px;
+  margin: 0 auto;
+}
+
+.panel {
+  background: #1b1430;
+  border: 1px solid #493365;
+  border-radius: 14px;
+  padding: 16px;
+  margin: 14px 0;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+input, select {
+  padding: 11px 12px;
+  border-radius: 8px;
+  border: 1px solid #574878;
+  background: #29233e;
+  color: white;
+  font-size: 15px;
+}
+
+.grow { flex: 1; min-width: 180px; }
+
+.stats {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 16px 0;
+}
+
+.stat {
+  background: #241a3d;
+  padding: 15px 25px;
+  border-radius: 12px;
+  text-align: center;
+  min-width: 110px;
+}
+
+.stat strong {
+  display: block;
+  font-size: 25px;
+  color: #d8a2ff;
+  margin-top: 8px;
+}
+
+.request {
+  background: #211934;
+  border: 1px solid #493365;
+  padding: 18px;
+  margin-bottom: 15px;
+  border-radius: 14px;
+}
+
+.request h3 { color: #e1baff; margin: 0 0 8px; }
+.request p { overflow-wrap: anywhere; margin: 6px 0; }
+
+.status { font-weight: bold; margin: 12px 0; }
+.pending { color: #ffc857; }
+.approved { color: #6ee7a0; }
+.rejected { color: #ff7777; }
+.playing { color: #7dd3fc; }
+.played { color: #c4b5fd; }
+
+button, .open {
+  padding: 11px 16px;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  font-weight: bold;
+  margin: 5px 5px 5px 0;
+  color: white;
+  background: #5b4b78;
+  text-decoration: none;
+  display: inline-block;
+  font-size: 14px;
+}
+
+button:disabled { opacity: 0.55; cursor: default; }
+.primary, #addFolderBtn { background: #a855f7; }
+.approve, .play { background: #16a36a; }
+.reject, #logoutBtn, .remove { background: #dc4545; }
+.open, .reveal { background: #7c3aed; }
+.active-filter { outline: 2px solid #d8a2ff; }
+
+.music-box {
+  background: #172c29;
+  border: 1px solid #286b55;
+  padding: 14px;
+  border-radius: 10px;
+  margin: 14px 0;
+}
+
+.music-box h4 { margin: 0 0 10px; color: #6ee7a0; }
+
+.match-item, .folder {
+  background: #203d35;
+  padding: 10px;
+  border-radius: 8px;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+.folder.missing { background: #402626; }
+
+.no-match {
+  color: #ffb8b8;
+  background: #402626;
+  padding: 12px;
+  border-radius: 8px;
+  margin: 12px 0;
+}
+
+.qr-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.qr-card {
+  background: white;
+  color: #1a1028;
+  border-radius: 12px;
+  padding: 10px;
+  text-align: center;
+  max-width: 220px;
+}
+
+.qr-card img { width: 180px; height: 180px; }
+.qr-card a { color: #5b21b6; overflow-wrap: anywhere; font-size: 12px; }
+
+#connection { text-align: center; color: #ffc857; }
+.empty { text-align: center; padding: 35px; color: #aaa; }
+.hint { color: #b9b0ca; font-size: 13px; margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<div class="layout">
+  <header>
+    <h1>🎧 DJ CONTROL PANEL</h1>
+    <p>Manage your live song requests</p>
+    <div id="connection">Connecting...</div>
+  </header>
+
+  <div class="stats">
+    <div class="stat">Total<strong id="total">0</strong></div>
+    <div class="stat">Pending<strong id="pending">0</strong></div>
+    <div class="stat">Approved<strong id="approved">0</strong></div>
+    <div class="stat">Playing<strong id="playing">0</strong></div>
+    <div class="stat">Played<strong id="played">0</strong></div>
+    <div class="stat">Rejected<strong id="rejected">0</strong></div>
+  </div>
+
+  <section class="panel">
+    <h2>Guest link</h2>
+    <p class="hint">Guests on the same Wi-Fi can scan this code. It does not include your DJ password.</p>
+    <div id="guestAccess" class="hint">Creating QR code...</div>
+  </section>
+
+  <section class="panel">
+    <h2>Music library</h2>
+    <div class="row">
+      <button id="addFolderBtn" type="button">+ Pick Music Folder</button>
+      <button id="rescanBtn" type="button">Rescan Library</button>
+      <button id="logoutBtn" type="button">Logout</button>
+    </div>
+    <div class="row" style="margin-top: 10px;">
+      <input id="folderPath" class="grow" placeholder="Or paste a folder path">
+      <button id="saveFolderBtn" class="primary" type="button">Add Path</button>
+    </div>
+    <p id="libraryMeta" class="hint"></p>
+    <div id="musicFolders"></div>
+    <div class="row" style="margin-top: 12px;">
+      <input id="localSearch" class="grow" placeholder="Find a song in your library">
+      <button id="localSearchBtn" type="button">Search Library</button>
+    </div>
+    <div id="localResults"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Queue</h2>
+    <div class="row">
+      <input id="filterText" class="grow" placeholder="Filter by song, guest, or dedication">
+      <button type="button" data-filter="active" class="active-filter">Active</button>
+      <button type="button" data-filter="pending">Pending</button>
+      <button type="button" data-filter="approved">Approved</button>
+      <button type="button" data-filter="playing">Playing</button>
+      <button type="button" data-filter="played">Played</button>
+      <button type="button" data-filter="rejected">Rejected</button>
+      <button type="button" data-filter="all">All</button>
+      <button id="clearFinishedBtn" type="button">Clear Finished</button>
+    </div>
+  </section>
+
+  <div id="requests">
+    <div class="empty">Loading requests...</div>
+  </div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const requestsContainer = document.getElementById("requests");
+const musicFoldersDiv = document.getElementById("musicFolders");
+const libraryMeta = document.getElementById("libraryMeta");
+const addFolderBtn = document.getElementById("addFolderBtn");
+let requests = [];
+let listVersion = 0;
+let currentFilter = "active";
+
+function redirectToLogin() {
+  window.location.href = "/dj-login.html";
+}
+
+async function readJson(response) {
+  if (response.status === 401) {
+    redirectToLogin();
+    throw new Error("DJ login required.");
+  }
+
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Request failed");
+  return data;
+}
+
+function upsertRequest(request) {
+  const index = requests.findIndex(item => item.id === request.id);
+  if (index === -1) requests.push(request);
+  else requests[index] = request;
+}
+
+const socket = io();
+
+socket.on("connect", () => {
+  document.getElementById("connection").textContent = "Live connection active";
+});
+
+socket.on("disconnect", () => {
+  document.getElementById("connection").textContent = "Connection lost. Reconnecting...";
+});
+
+socket.on("connect_error", () => {
+  document.getElementById("connection").textContent = "DJ login required or connection failed.";
+});
+
+socket.on("requests-snapshot", snapshot => {
+  listVersion += 1;
+  requests = Array.isArray(snapshot) ? snapshot : [];
+  renderRequests();
+});
+
+socket.on("new-request", request => {
+  listVersion += 1;
+  upsertRequest(request);
+  renderRequests();
+});
+
+socket.on("request-updated", updated => {
+  listVersion += 1;
+  upsertRequest(updated);
+  renderRequests();
+});
+
+async function loadRequests() {
+  const version = listVersion;
+
+  try {
+    const response = await fetch("/api/requests");
+    const data = await readJson(response);
+    if (version !== listVersion) return;
+    requests = data;
+    renderRequests();
+  } catch (error) {
+    if (requestsContainer.textContent === "Loading requests...") {
+      requestsContainer.textContent = "Could not load requests.";
+    }
+  }
+}
+
+async function loadMusicFolders() {
+  try {
+    const response = await fetch("/api/music-folders");
+    const data = await readJson(response);
+    renderFolders(data);
+  } catch (error) {
+    musicFoldersDiv.textContent = "Could not load music folders.";
+  }
+}
+
+function renderFolders(data) {
+  const details = data.details || (data.folders || []).map(folder => ({ path: folder, exists: true }));
+  musicFoldersDiv.innerHTML = "";
+  libraryMeta.textContent = (data.songCount || 0) + " local songs indexed";
+
+  if (!details.length) {
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = "No music folders yet. Pick a folder or paste its path.";
+    musicFoldersDiv.appendChild(empty);
+    return;
+  }
+
+  details.forEach(folder => {
+    const div = document.createElement("div");
+    div.className = folder.exists === false ? "folder missing" : "folder";
+    div.textContent = (folder.exists === false ? "Missing: " : "Folder: ") + folder.path;
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "remove";
+    button.textContent = "Remove";
+    button.onclick = () => removeFolder(folder.path);
+    div.appendChild(document.createElement("div")).appendChild(button);
+    musicFoldersDiv.appendChild(div);
+  });
+}
+
+async function removeFolder(folder) {
+  if (!confirm("Remove this folder from the library scan?")) return;
+
+  try {
+    const response = await fetch("/api/music-folders/remove", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ folder })
+    });
+    renderFolders(await readJson(response));
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+async function removeRequest(id) {
+  if (!confirm("Remove this request?")) return;
+
+  try {
+    const response = await fetch("/api/requests/" + encodeURIComponent(id), {
+      method: "DELETE"
+    });
+    await readJson(response);
+    requests = requests.filter(item => item.id !== id);
+    renderRequests();
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+async function updateStatus(id, status) {
+  try {
+    const response = await fetch("/api/requests/" + encodeURIComponent(id) + "/status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status })
+    });
+    const result = await readJson(response);
+    upsertRequest(result.request);
+    renderRequests();
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+async function rematch(id) {
+  try {
+    const response = await fetch("/api/requests/" + encodeURIComponent(id) + "/rematch", {
+      method: "POST"
+    });
+    const result = await readJson(response);
+    upsertRequest(result.request);
+    renderRequests();
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+async function openFile(filePath, action) {
+  try {
+    const response = await fetch("/api/music/open", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filePath, action })
+    });
+    await readJson(response);
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+function formatTime(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString();
+}
+
+function visibleRequests() {
+  const query = document.getElementById("filterText").value.trim().toLowerCase();
+
+  return requests
+    .filter(request => {
+      if (currentFilter === "active") {
+        return ["pending", "approved", "playing"].includes(request.status);
+      }
+      if (currentFilter !== "all" && request.status !== currentFilter) return false;
+      return true;
+    })
+    .filter(request => {
+      if (!query) return true;
+      return [request.title, request.guestName, request.message]
+        .join(" ")
+        .toLowerCase()
+        .includes(query);
+    })
+    .sort((a, b) => {
+      const rank = { playing: 0, approved: 1, pending: 2, played: 3, rejected: 4 };
+      const difference = (rank[a.status] ?? 9) - (rank[b.status] ?? 9);
+      if (difference) return difference;
+      if (a.status === "played" || a.status === "rejected") {
+        return (b.updatedAt || "").localeCompare(a.updatedAt || "");
+      }
+      return (a.createdAt || "").localeCompare(b.createdAt || "");
+    });
+}
+
+function renderRequests() {
+  const count = status => requests.filter(item => item.status === status).length;
+  document.getElementById("total").textContent = requests.length;
+  document.getElementById("pending").textContent = count("pending");
+  document.getElementById("approved").textContent = count("approved");
+  document.getElementById("playing").textContent = count("playing");
+  document.getElementById("played").textContent = count("played");
+  document.getElementById("rejected").textContent = count("rejected");
+
+  const visible = visibleRequests();
+  requestsContainer.innerHTML = "";
+
+  if (!visible.length) {
+    requestsContainer.innerHTML = '<div class="empty">No requests in this view.</div>';
+    return;
+  }
+
+  visible.forEach(request => {
+    const card = document.createElement("div");
+    card.className = "request";
+
+    const heading = document.createElement("h3");
+    heading.textContent = request.title;
+
+    const guest = document.createElement("p");
+    guest.textContent = "Guest: " + request.guestName;
+
+    const when = document.createElement("p");
+    when.className = "hint";
+    when.textContent = formatTime(request.createdAt);
+
+    const status = document.createElement("div");
+    status.className = "status " + request.status;
+    status.textContent = "Status: " + request.status.toUpperCase();
+
+    card.append(heading, guest, when, status);
+
+    if (request.message) {
+      const dedication = document.createElement("p");
+      dedication.textContent = "Dedication: " + request.message;
+      card.appendChild(dedication);
+    }
+
+    const link = document.createElement("a");
+    link.className = "open";
+    link.href = request.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = "Open YouTube";
+    card.appendChild(link);
+
+    const musicBox = document.createElement("div");
+    musicBox.className = "music-box";
+    const musicHeading = document.createElement("h4");
+    musicHeading.textContent = "Local library matches";
+    musicBox.appendChild(musicHeading);
+
+    const matches = request.localMatches || [];
+
+    if (matches.length) {
+      const found = document.createElement("div");
+      found.textContent = matches.length + " matching song(s) in your library";
+      found.style.color = "#6ee7a0";
+      musicBox.appendChild(found);
+
+      matches.forEach(match => {
+        const item = document.createElement("div");
+        item.className = "match-item";
+        const name = document.createElement("strong");
+        name.textContent = match.name + " · " + match.score + "%";
+        const filePath = document.createElement("div");
+        filePath.textContent = match.path;
+
+        const play = document.createElement("button");
+        play.type = "button";
+        play.className = "play";
+        play.textContent = "Play";
+        play.onclick = () => openFile(match.path, "play");
+
+        const reveal = document.createElement("button");
+        reveal.type = "button";
+        reveal.className = "reveal";
+        reveal.textContent = "Show in Folder";
+        reveal.onclick = () => openFile(match.path, "reveal");
+
+        item.append(name, filePath, play, reveal);
+        musicBox.appendChild(item);
+      });
+    } else {
+      const notFound = document.createElement("div");
+      notFound.className = "no-match";
+      notFound.textContent = "No matching local song found. Use the YouTube link.";
+      musicBox.appendChild(notFound);
+    }
+
+    const refreshMatches = document.createElement("button");
+    refreshMatches.type = "button";
+    refreshMatches.textContent = "Refresh Matches";
+    refreshMatches.onclick = () => rematch(request.id);
+    musicBox.appendChild(refreshMatches);
+    card.appendChild(musicBox);
+
+    function addAction(statusName, label, className) {
+      if (request.status === statusName && statusName !== "pending") return;
+      if (statusName === "pending" && request.status === "pending" && label === "Move to Pending") return;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = className;
+      button.textContent = label;
+      button.onclick = () => updateStatus(request.id, statusName);
+      card.appendChild(button);
+    }
+
+    if (request.status !== "approved") addAction("approved", "Approve", "approve");
+    if (request.status !== "playing") addAction("playing", "Play Now", "play");
+    if (request.status !== "played") addAction("played", "Mark Played", "primary");
+    if (request.status !== "rejected") addAction("rejected", "Reject", "reject");
+    if (request.status !== "pending") addAction("pending", "Move to Pending", "");
+
+    const removeButton = document.createElement("button");
+    removeButton.type = "button";
+    removeButton.className = "remove";
+    removeButton.textContent = "Remove";
+    removeButton.onclick = () => removeRequest(request.id);
+    card.appendChild(removeButton);
+
+    requestsContainer.appendChild(card);
+  });
+}
+
+document.getElementById("logoutBtn").addEventListener("click", async () => {
+  try {
+    const response = await fetch("/api/dj-logout", { method: "POST" });
+    if (response.ok) redirectToLogin();
+    else alert("Logout failed. Please try again.");
+  } catch (error) {
+    alert("Server connection failed.");
+  }
+});
+
+addFolderBtn.addEventListener("click", async () => {
+  addFolderBtn.disabled = true;
+  addFolderBtn.textContent = "Opening folder picker...";
+
+  try {
+    const response = await fetch("/api/music-folders/add", { method: "POST" });
+    renderFolders(await readJson(response));
+  } catch (error) {
+    alert(error.message || "Folder selection failed");
+  } finally {
+    addFolderBtn.disabled = false;
+    addFolderBtn.textContent = "+ Pick Music Folder";
+  }
+});
+
+document.getElementById("saveFolderBtn").addEventListener("click", async () => {
+  const folder = document.getElementById("folderPath").value.trim();
+  if (!folder) return;
+
+  try {
+    const response = await fetch("/api/music-folders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ folder })
+    });
+    renderFolders(await readJson(response));
+    document.getElementById("folderPath").value = "";
+  } catch (error) {
+    alert(error.message);
+  }
+});
+
+document.getElementById("rescanBtn").addEventListener("click", async () => {
+  const button = document.getElementById("rescanBtn");
+  button.disabled = true;
+
+  try {
+    const response = await fetch("/api/music/rescan", { method: "POST" });
+    const data = await readJson(response);
+    libraryMeta.textContent = data.songCount + " local songs indexed";
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+document.getElementById("localSearchBtn").addEventListener("click", async () => {
+  const query = document.getElementById("localSearch").value.trim();
+  const output = document.getElementById("localResults");
+  if (!query) return;
+  output.textContent = "Searching library...";
+
+  try {
+    const response = await fetch("/api/local-search?q=" + encodeURIComponent(query));
+    const data = await readJson(response);
+    output.innerHTML = "";
+
+    if (!data.matches.length) {
+      output.textContent = "No local matches.";
+      return;
+    }
+
+    data.matches.forEach(match => {
+      const item = document.createElement("div");
+      item.className = "match-item";
+      const name = document.createElement("strong");
+      name.textContent = match.name + " · " + match.score + "%";
+      const filePath = document.createElement("div");
+      filePath.textContent = match.path;
+      const play = document.createElement("button");
+      play.type = "button";
+      play.className = "play";
+      play.textContent = "Play";
+      play.onclick = () => openFile(match.path, "play");
+      item.append(name, filePath, play);
+      output.appendChild(item);
+    });
+  } catch (error) {
+    output.textContent = error.message;
+  }
+});
+
+document.getElementById("filterText").addEventListener("input", renderRequests);
+
+document.querySelectorAll("[data-filter]").forEach(button => {
+  button.addEventListener("click", () => {
+    currentFilter = button.dataset.filter;
+    document.querySelectorAll("[data-filter]").forEach(item => {
+      item.classList.toggle("active-filter", item === button);
+    });
+    renderRequests();
+  });
+});
+
+document.getElementById("clearFinishedBtn").addEventListener("click", async () => {
+  if (!confirm("Remove played and rejected requests from the queue?")) return;
+
+  try {
+    const response = await fetch("/api/requests/clear", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scope: "finished" })
+    });
+    const data = await readJson(response);
+    listVersion += 1;
+    requests = data.requests;
+    renderRequests();
+  } catch (error) {
+    alert(error.message);
+  }
+});
+
+async function loadGuestAccess() {
+  const output = document.getElementById("guestAccess");
+
+  try {
+    const response = await fetch("/api/guest-access");
+    const data = await readJson(response);
+    output.innerHTML = "";
+    output.className = "qr-grid";
+
+    data.links.forEach(link => {
+      const card = document.createElement("div");
+      card.className = "qr-card";
+      const image = document.createElement("img");
+      image.alt = "Guest request QR code";
+      image.src = link.qr;
+      const anchor = document.createElement("a");
+      anchor.href = link.url;
+      anchor.textContent = link.url;
+      card.append(image, anchor);
+      output.appendChild(card);
+    });
+  } catch (error) {
+    output.textContent = "Could not create the guest QR code.";
+  }
+}
+
+loadMusicFolders();
+loadGuestAccess();
+loadRequests();
+</script>
+</body>
+</html>

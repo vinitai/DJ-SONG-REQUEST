@@ -1,0 +1,143 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>DJ Login</title>
+
+<style>
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  font-family: Arial, sans-serif;
+  background: linear-gradient(135deg, #100b27, #251052, #090b19);
+  color: white;
+}
+
+.login-box {
+  width: 100%;
+  max-width: 380px;
+  padding: 30px;
+  background: #19152c;
+  border: 1px solid #45356c;
+  border-radius: 18px;
+  box-shadow: 0 10px 40px #0008;
+  text-align: center;
+}
+
+h1 {
+  color: #d9a7ff;
+}
+
+input {
+  width: 100%;
+  padding: 14px;
+  margin-top: 15px;
+  border-radius: 9px;
+  border: 1px solid #574878;
+  background: #29233e;
+  color: white;
+  font-size: 16px;
+}
+
+button {
+  width: 100%;
+  padding: 14px;
+  margin-top: 18px;
+  border: none;
+  border-radius: 9px;
+  background: #a855f7;
+  color: white;
+  font-size: 16px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+}
+
+#message {
+  margin-top: 15px;
+  color: #ff9999;
+}
+</style>
+</head>
+
+<body>
+
+<div class="login-box">
+  <h1>🎧 DJ LOGIN</h1>
+  <p>Enter your DJ password to continue.</p>
+
+  <form id="loginForm">
+    <input
+      type="password"
+      id="password"
+      placeholder="Enter DJ password"
+      autocomplete="current-password"
+      maxlength="200"
+      autofocus
+      required
+    >
+
+    <button id="loginButton" type="submit">
+      Login to Dashboard
+    </button>
+  </form>
+
+  <div id="message"></div>
+</div>
+
+<script>
+const form = document.getElementById("loginForm");
+const message = document.getElementById("message");
+const button = document.getElementById("loginButton");
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+
+  const password = document.getElementById("password").value;
+
+  button.disabled = true;
+  button.textContent = "Checking...";
+  message.textContent = "";
+
+  try {
+    const response = await fetch("/api/dj-login", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ password })
+    });
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.error || "Login failed.");
+    }
+
+    window.location.href = "/dj.html";
+
+  } catch (error) {
+    message.textContent = error.message;
+  } finally {
+    button.disabled = false;
+    button.textContent = "Login to Dashboard";
+  }
+});
+</script>
+
+</body>
+</html>
