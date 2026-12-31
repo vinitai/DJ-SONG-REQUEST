@@ -10,6 +10,12 @@ const crypto = require("crypto");
 const { execFile } = require("child_process");
 const QRCode = require("qrcode");
 
+// Use PostgreSQL when DATABASE_URL is configured (Render/Neon).
+const USE_DATABASE = Boolean(process.env.DATABASE_URL);
+const requestRepository = USE_DATABASE
+  ? require("./database/request-repository")
+  : null;
+
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
@@ -255,6 +261,8 @@ async function writeJsonAtomic(file, data) {
 }
 
 function persistRequests() {
+  if (USE_DATABASE) return Promise.resolve();
+
   const snapshot = requests.map(item => ({ ...item, localMatches: item.localMatches || [] }));
 
   persistQueue = persistQueue
@@ -324,6 +332,12 @@ async function loadState() {
     } catch (error) {
       console.log("Could not load saved music folders.");
     }
+  }
+
+  if (USE_DATABASE) {
+    requests = await requestRepository.getAll();
+    console.log(`Loaded ${requests.length} requests from PostgreSQL`);
+    return;
   }
 
   if (!fs.existsSync(REQUESTS_FILE)) return;
@@ -901,6 +915,11 @@ app.post("/api/request", requestLimiter, async (req, res) => {
     localMatches
   };
 
+  // Save to PostgreSQL before confirming the guest request.
+  if (USE_DATABASE) {
+    await requestRepository.create(request);
+  }
+
   requests.push(request);
   trimRequests();
   await persistRequests();
@@ -940,6 +959,24 @@ app.post("/api/requests/:id/status", requireDjAuth, async (req, res) => {
     return res.status(404).json({ error: "Request not found." });
   }
 
+  if (USE_DATABASE) {
+    const updated = await requestRepository.updateStatus(request.id, status);
+    if (!updated) {
+      return res.status(404).json({ error: "Request not found." });
+    }
+
+    // Reload the full queue so a previous "playing" item also updates.
+    const previousMatches = new Map(requests.map(item => [item.id, item.localMatches || []]));
+    requests = await requestRepository.getAll();
+    requests = requests.map(item => ({
+      ...item,
+      localMatches: previousMatches.get(item.id) || []
+    }));
+    io.to("dj").emit("requests-snapshot", requests);
+    const current = requests.find(item => item.id === request.id);
+    return res.json({ success: true, request: current });
+  }
+
   const changed = applyStatus(request, status);
   await persistRequests();
   changed.forEach(emitRequestUpdated);
@@ -952,11 +989,19 @@ app.delete("/api/requests/:id", requireDjAuth, async (req, res) => {
     return res.status(400).json({ error: "Request not found." });
   }
 
-  const before = requests.length;
-  requests = requests.filter(item => item.id !== req.params.id);
+  if (USE_DATABASE) {
+    const removed = await requestRepository.remove(req.params.id);
+    if (!removed) {
+      return res.status(404).json({ error: "Request not found." });
+    }
+    requests = requests.filter(item => item.id !== req.params.id);
+  } else {
+    const before = requests.length;
+    requests = requests.filter(item => item.id !== req.params.id);
 
-  if (requests.length === before) {
-    return res.status(404).json({ error: "Request not found." });
+    if (requests.length === before) {
+      return res.status(404).json({ error: "Request not found." });
+    }
   }
 
   await persistRequests();
@@ -986,7 +1031,10 @@ app.post("/api/requests/:id/rematch", requireDjAuth, async (req, res) => {
 app.post("/api/requests/clear", requireDjAuth, async (req, res) => {
   const scope = req.body?.scope === "all" ? "all" : "finished";
 
-  if (scope === "all") {
+  if (USE_DATABASE) {
+    await requestRepository.clear(scope);
+    requests = await requestRepository.getAll();
+  } else if (scope === "all") {
     requests = [];
   } else {
     requests = requests.filter(item =>
@@ -1215,6 +1263,10 @@ io.on("connection", socket => {
 async function shutdown() {
   try {
     await persistRequests();
+    if (USE_DATABASE) {
+      const db = require("./database/db");
+      await db.end();
+    }
   } catch (error) {
     console.log("Could not save requests during shutdown:", error.message);
   }
@@ -1234,17 +1286,24 @@ loadState()
     server.listen(PORT, HOST, () => {
       console.log(`DJ Song Request Server running on port ${PORT}`);
 
-      try {
-        for (const url of lanUrls()) {
-          console.log(`Guest page: ${url}`);
+      if (process.env.RENDER_EXTERNAL_URL) {
+        console.log(`Guest page: ${process.env.RENDER_EXTERNAL_URL}`);
+      } else {
+        try {
+          for (const url of lanUrls()) {
+            console.log(`Guest page: ${url}`);
+          }
+        } catch (error) {
+          console.log("Guest page: http://localhost:" + PORT + "/");
         }
-      } catch (error) {
-        console.log("Guest page: http://localhost:" + PORT + "/");
       }
 
-      getMusicFiles().catch(error => {
-        console.log("Music scan failed:", error.message);
-      });
+      // Music folders are scanned by the local DJ computer, not Render.
+      if (!process.env.RENDER) {
+        getMusicFiles().catch(error => {
+          console.log("Music scan failed:", error.message);
+        });
+      }
     });
   })
   .catch(error => {

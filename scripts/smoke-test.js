@@ -25,6 +25,7 @@ const child = spawn(process.execPath, ["server.js"], {
   cwd: projectRoot,
   env: {
     ...process.env,
+    DATABASE_URL: "",
     PORT: String(port),
     HOST: "127.0.0.1",
     DATA_DIR: dataDir,
