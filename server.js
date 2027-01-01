@@ -1269,13 +1269,6 @@ const agentNamespace = io.of("/agent");
 agentNamespace.use((socket, next) => {
   const supplied = socket.handshake.auth?.token;
   const expected = process.env.AGENT_TOKEN;
-  console.log("Agent token diagnostic:", {
-    configured: Boolean(expected),
-    length: expected?.length || 0,
-    fingerprint: expected
-      ? crypto.createHash("sha256").update(expected).digest("hex")
-      : "MISSING"
-  });
 
   if (
     !expected ||
