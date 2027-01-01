@@ -1260,6 +1260,33 @@ io.on("connection", socket => {
   console.log("DJ dashboard connected:", socket.id);
 });
 
+// Secure connection for the Local DJ Agent
+const agentNamespace = io.of("/agent");
+
+agentNamespace.use((socket, next) => {
+  const supplied = socket.handshake.auth?.token;
+  const expected = process.env.AGENT_TOKEN;
+
+  if (
+    !expected ||
+    typeof supplied !== "string" ||
+    supplied.length !== expected.length ||
+    !crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))
+  ) {
+    return next(new Error("Agent authentication failed."));
+  }
+
+  next();
+});
+
+agentNamespace.on("connection", socket => {
+  console.log("Local DJ Agent connected:", socket.id);
+
+  socket.on("disconnect", () => {
+    console.log("Local DJ Agent disconnected:", socket.id);
+  });
+});
+
 async function shutdown() {
   try {
     await persistRequests();
