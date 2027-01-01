@@ -1,6 +1,55 @@
 const db = require("./db");
 const { fromDatabase } = require("./request-mapper");
+async function saveAll(requests) {
+  const client = await db.connect();
 
+  try {
+    await client.query("BEGIN");
+
+    for (const request of requests) {
+      await client.query(
+        `INSERT INTO requests
+          (id, guest_name, title, url, message, status, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (id) DO UPDATE SET
+          guest_name = EXCLUDED.guest_name,
+          title = EXCLUDED.title,
+          url = EXCLUDED.url,
+          message = EXCLUDED.message,
+          status = EXCLUDED.status,
+          updated_at = EXCLUDED.updated_at`,
+        [
+          request.id,
+          request.guestName,
+          request.title,
+          request.url,
+          request.message || "",
+          request.status,
+          request.createdAt,
+          request.updatedAt
+        ]
+      );
+    }
+
+    const ids = requests.map(request => request.id);
+
+    if (ids.length > 0) {
+      await client.query(
+        "DELETE FROM requests WHERE NOT (id = ANY($1::uuid[]))",
+        [ids]
+      );
+    } else {
+      await client.query("DELETE FROM requests");
+    }
+
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
 async function getAll() {
   const result = await db.query(
     "SELECT * FROM requests ORDER BY created_at ASC"
@@ -90,6 +139,7 @@ async function clear(scope) {
 }
 
 module.exports = {
+  saveAll,
   getAll,
   getById,
   create,

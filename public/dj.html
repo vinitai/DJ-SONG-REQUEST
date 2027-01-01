@@ -184,7 +184,7 @@ button:disabled { opacity: 0.55; cursor: default; }
 
   <section class="panel">
     <h2>Guest link</h2>
-    <p class="hint">Guests on the same Wi-Fi can scan this code. It does not include your DJ password.</p>
+    <p class="hint">Guests can scan this QR code using mobile internet or Wi-Fi. Your DJ password is never shared.</p>
     <div id="guestAccess" class="hint">Creating QR code...</div>
   </section>
 
@@ -265,6 +265,15 @@ socket.on("connect", () => {
   document.getElementById("connection").textContent = "Live connection active";
 });
 
+socket.on("agent-status", data => {
+  if (data.online) {
+    libraryMeta.textContent = "✓ Local DJ Agent connected · " +
+      (data.songCount || 0) + " local songs indexed";
+  } else {
+    libraryMeta.textContent = "⚠ Local DJ Agent offline. Start the Agent on your DJ laptop.";
+  }
+});
+
 socket.on("disconnect", () => {
   document.getElementById("connection").textContent = "Connection lost. Reconnecting...";
 });
@@ -320,7 +329,7 @@ async function loadMusicFolders() {
 function renderFolders(data) {
   const details = data.details || (data.folders || []).map(folder => ({ path: folder, exists: true }));
   musicFoldersDiv.innerHTML = "";
-  libraryMeta.textContent = (data.songCount || 0) + " local songs indexed";
+  libraryMeta.textContent = (data.online === false ? "⚠ Local DJ Agent offline · " : "✓ Local DJ Agent connected · ") + (data.songCount || 0) + " local songs indexed";
 
   if (!details.length) {
     const empty = document.createElement("p");
@@ -630,7 +639,7 @@ document.getElementById("rescanBtn").addEventListener("click", async () => {
   try {
     const response = await fetch("/api/music/rescan", { method: "POST" });
     const data = await readJson(response);
-    libraryMeta.textContent = data.songCount + " local songs indexed";
+    libraryMeta.textContent = "✓ Local DJ Agent connected · " + data.songCount + " local songs indexed";
   } catch (error) {
     alert(error.message);
   } finally {

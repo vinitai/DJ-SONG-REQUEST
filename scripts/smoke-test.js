@@ -227,7 +227,7 @@ async function main() {
     cookie,
     body: { action: "play", filePath: path.join(outsideDir, "Secret.mp3") }
   });
-  assert(blocked.status === 400, "Files outside the music library should not open.");
+  assert(blocked.status === 503, "Offline Agent should reject file-open requests.");
 
   const rootFolder = await request("POST", "/api/music-folders", {
     cookie,
@@ -239,13 +239,13 @@ async function main() {
     cookie,
     body: { folder: musicDir }
   });
-  assert(added.status === 200, "A real music folder should be saved.");
+  assert(added.status === 503, "Offline Agent should reject folder-add requests.");
 
   const opened = await request("POST", "/api/music/open", {
     cookie,
     body: { action: "reveal", filePath: path.join(musicDir, "Believer.mp3") }
   });
-  assert(opened.status === 200, "A library file should pass the folder check.");
+  assert(opened.status === 503, "Offline Agent should reject file-reveal requests.");
 
   const guestAccess = await request("GET", "/api/guest-access", { cookie });
   assert(

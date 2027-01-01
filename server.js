@@ -193,6 +193,41 @@ let scanPromise = null;
 let pickerBusy = false;
 let persistQueue = Promise.resolve();
 
+let agentSocket = null;
+let agentLibrary = {
+  folders: [],
+  details: [],
+  songCount: 0,
+  scannedAt: null
+};
+
+function agentRequest(event, payload = {}, timeout = 15000) {
+  return new Promise((resolve, reject) => {
+    if (!agentSocket || !agentSocket.connected) {
+      return reject(new Error("Local DJ Agent is offline. Start the Agent on your DJ laptop."));
+    }
+
+    agentSocket.timeout(timeout).emit(event, payload, (error, result) => {
+      if (error) return reject(new Error("Local DJ Agent did not respond in time."));
+      if (!result || result.success === false) {
+        return reject(new Error(result?.error || "Local DJ Agent operation failed."));
+      }
+      resolve(result);
+    });
+  });
+}
+
+function updateAgentLibrary(data) {
+  if (!data || !Array.isArray(data.folders)) return;
+
+  agentLibrary = {
+    folders: data.folders.filter(item => typeof item === "string"),
+    details: Array.isArray(data.details) ? data.details : [],
+    songCount: Math.max(0, Number(data.songCount) || 0),
+    scannedAt: data.scannedAt || null
+  };
+}
+
 function cleanText(value) {
   return String(value)
     .replace(/[\u0000-\u001F\u007F]/g, " ")
@@ -896,10 +931,10 @@ app.post("/api/request", requestLimiter, async (req, res) => {
   let localMatches = [];
 
   try {
-    const musicFiles = await getMusicFiles();
-    localMatches = findSimilarSongs(title, musicFiles);
+    const result = await agentRequest("agent:match", { title }, 3500);
+    localMatches = Array.isArray(result.matches) ? result.matches.slice(0, 5) : [];
   } catch (error) {
-    console.log("Local match scan failed:", error.message);
+    console.log("Local Agent matching unavailable:", error.message);
   }
 
   const now = new Date().toISOString();
@@ -938,7 +973,20 @@ app.post("/api/request", requestLimiter, async (req, res) => {
   });
 });
 
-app.get("/api/requests", requireDjAuth, (req, res) => {
+app.get("/api/requests", requireDjAuth, async (req, res) => {
+  if (agentSocket?.connected) {
+    await Promise.all(requests
+      .filter(item => ["pending", "approved", "playing"].includes(item.status))
+      .map(async item => {
+        try {
+          const result = await agentRequest("agent:match", { title: item.title }, 5000);
+          item.localMatches = Array.isArray(result.matches) ? result.matches.slice(0, 5) : [];
+        } catch (error) {
+          // Keep the last known matches if the Agent is temporarily busy.
+        }
+      }));
+  }
+
   res.json(requests);
 });
 
@@ -1020,8 +1068,13 @@ app.post("/api/requests/:id/rematch", requireDjAuth, async (req, res) => {
     return res.status(404).json({ error: "Request not found." });
   }
 
-  const musicFiles = await getMusicFiles(true);
-  request.localMatches = findSimilarSongs(request.title, musicFiles);
+  try {
+    const result = await agentRequest("agent:match", { title: request.title });
+    request.localMatches = Array.isArray(result.matches) ? result.matches.slice(0, 5) : [];
+  } catch (error) {
+    return res.status(503).json({ error: error.message });
+  }
+
   request.updatedAt = new Date().toISOString();
   await persistRequests();
   emitRequestUpdated(request);
@@ -1049,124 +1102,79 @@ app.post("/api/requests/clear", requireDjAuth, async (req, res) => {
 
 app.get("/api/music-folders", requireDjAuth, (req, res) => {
   res.json({
-    folders: MUSIC_FOLDERS,
-    details: folderDetails(),
-    songCount: musicFilesCache.length,
-    scannedAt: lastMusicScan || null
+    online: Boolean(agentSocket?.connected),
+    folders: agentLibrary.folders,
+    details: agentLibrary.details,
+    songCount: agentLibrary.songCount,
+    scannedAt: agentLibrary.scannedAt
   });
 });
 
 app.post("/api/music-folders", requireDjAuth, folderLimiter, async (req, res) => {
-  const result = await normalizeExistingFolder(req.body?.folder);
-
-  if (result.error) {
-    return res.status(400).json({ error: result.error });
+  const folder = req.body?.folder;
+  if (typeof folder !== "string" || !folder.trim() || folder.length > 1024) {
+    return res.status(400).json({ error: "Enter a valid folder path." });
   }
 
-  if (!MUSIC_FOLDERS.includes(result.folder)) {
-    MUSIC_FOLDERS.push(result.folder);
-  }
+  const cleanFolder = folder.trim();
+  const resolvedFolder = path.resolve(cleanFolder);
+  const windowsResolvedFolder = path.win32.resolve(cleanFolder);
 
-  musicFilesCache = [];
-  lastMusicScan = 0;
-  libraryScanned = false;
+  const isFilesystemRoot =
+    resolvedFolder === path.parse(resolvedFolder).root ||
+    windowsResolvedFolder.toLowerCase() ===
+      path.win32.parse(windowsResolvedFolder).root.toLowerCase();
+
+  if (isFilesystemRoot) {
+    return res.status(400).json({ error: "The whole disk cannot be added as a music folder." });
+  }
 
   try {
-    await persistFolders();
-    getMusicFiles(true).catch(error => {
-      console.log("Music scan failed:", error.message);
-    });
-    res.json({ success: true, folders: MUSIC_FOLDERS, details: folderDetails() });
+    const result = await agentRequest("agent:add-folder", { folder: cleanFolder });
+    updateAgentLibrary(result);
+    res.json(result);
   } catch (error) {
-    console.log("Folder save error:", error.message);
-    res.status(500).json({ error: "Could not save music folders." });
+    res.status(503).json({ error: error.message });
   }
 });
 
 app.post("/api/music-folders/remove", requireDjAuth, folderLimiter, async (req, res) => {
-  const folder = typeof req.body?.folder === "string" ? path.resolve(req.body.folder.trim()) : "";
-
-  if (!folder || !MUSIC_FOLDERS.includes(folder)) {
-    return res.status(404).json({ error: "Music folder not found." });
+  const folder = req.body?.folder;
+  if (typeof folder !== "string" || !folder.trim()) {
+    return res.status(400).json({ error: "Select a valid folder." });
   }
 
-  MUSIC_FOLDERS = MUSIC_FOLDERS.filter(item => item !== folder);
-  musicFilesCache = [];
-  lastMusicScan = 0;
-  libraryScanned = false;
-
   try {
-    await persistFolders();
-    res.json({ success: true, folders: MUSIC_FOLDERS, details: folderDetails() });
+    const result = await agentRequest("agent:remove-folder", { folder });
+    updateAgentLibrary(result);
+    res.json(result);
   } catch (error) {
-    console.log("Folder save error:", error.message);
-    res.status(500).json({ error: "Could not save music folders." });
+    res.status(503).json({ error: error.message });
   }
 });
 
-app.post("/api/music-folders/add", requireDjAuth, folderLimiter, (req, res) => {
-  if (pickerBusy) {
-    return res.status(409).json({ error: "Folder picker is already open." });
+app.post("/api/music-folders/add", requireDjAuth, folderLimiter, async (req, res) => {
+  try {
+    const result = await agentRequest("agent:pick-folder", {}, 120000);
+    updateAgentLibrary(result);
+    res.json(result);
+  } catch (error) {
+    res.status(503).json({ error: error.message });
   }
-
-  pickerBusy = true;
-  const isWindows = process.platform === "win32";
-  const pickerCommand = isWindows ? "powershell.exe" : "osascript";
-  const pickerArgs = isWindows
-    ? [
-        "-NoProfile",
-        "-STA",
-        "-Command",
-        "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.SelectedPath) }"
-      ]
-    : [
-        "-e",
-        'POSIX path of (choose folder with prompt "Select your music folder")'
-      ];
-
-  execFile(pickerCommand, pickerArgs, { timeout: 120000 }, async (error, stdout) => {
-    pickerBusy = false;
-
-    if (error || !stdout || !stdout.trim()) {
-      return res.status(400).json({
-        error: "Folder selection cancelled or failed. You can paste a folder path instead."
-      });
-    }
-
-    const result = await normalizeExistingFolder(stdout.trim());
-
-    if (result.error) {
-      return res.status(400).json({ error: result.error });
-    }
-
-    if (!MUSIC_FOLDERS.includes(result.folder)) {
-      MUSIC_FOLDERS.push(result.folder);
-    }
-
-    musicFilesCache = [];
-    lastMusicScan = 0;
-    libraryScanned = false;
-
-    try {
-      await persistFolders();
-      getMusicFiles(true).catch(scanError => {
-        console.log("Music scan failed:", scanError.message);
-      });
-      res.json({
-        success: true,
-        folders: MUSIC_FOLDERS,
-        details: folderDetails()
-      });
-    } catch (saveError) {
-      console.log("Folder save error:", saveError.message);
-      res.status(500).json({ error: "Could not save music folders." });
-    }
-  });
 });
 
 app.post("/api/music/rescan", requireDjAuth, folderLimiter, async (req, res) => {
-  const files = await getMusicFiles(true);
-  res.json({ success: true, songCount: files.length, scannedAt: lastMusicScan });
+  try {
+    const result = await agentRequest("agent:rescan", {}, 120000);
+    updateAgentLibrary(result);
+    res.json({
+      success: true,
+      songCount: result.songCount,
+      scannedAt: result.scannedAt
+    });
+  } catch (error) {
+    res.status(503).json({ error: error.message });
+  }
 });
 
 app.get("/api/local-search", requireDjAuth, async (req, res) => {
@@ -1176,8 +1184,12 @@ app.get("/api/local-search", requireDjAuth, async (req, res) => {
     return res.status(400).json({ error: "Enter a song name." });
   }
 
-  const musicFiles = await getMusicFiles();
-  res.json({ matches: findSimilarSongs(cleanText(query), musicFiles) });
+  try {
+    const result = await agentRequest("agent:search", { query: cleanText(query) });
+    res.json({ matches: result.matches || [] });
+  } catch (error) {
+    res.status(503).json({ error: error.message });
+  }
 });
 
 app.post("/api/music/open", requireDjAuth, openLimiter, async (req, res) => {
@@ -1192,20 +1204,11 @@ app.post("/api/music/open", requireDjAuth, openLimiter, async (req, res) => {
     return res.status(400).json({ error: "Invalid file." });
   }
 
-  if (!isInsideMusicFolders(filePath)) {
-    return res.status(400).json({ error: "That file is outside your music folders." });
-  }
-
-  if (process.env.DISABLE_FILE_OPEN === "1") {
-    return res.json({ success: true });
-  }
-
   try {
-    await openLocalFile(fs.realpathSync(filePath), action);
+    const result = await agentRequest("agent:open", { filePath, action });
     res.json({ success: true });
   } catch (error) {
-    console.log("Could not open local file:", error.message);
-    res.status(500).json({ error: "Could not open that file." });
+    res.status(503).json({ error: error.message });
   }
 });
 
@@ -1280,11 +1283,49 @@ agentNamespace.use((socket, next) => {
 });
 
 agentNamespace.on("connection", socket => {
+  agentSocket = socket;
   console.log("Local DJ Agent connected:", socket.id);
 
+  socket.on("agent:library", data => {
+    updateAgentLibrary(data);
+    io.to("dj").emit("agent-status", {
+      online: true,
+      songCount: agentLibrary.songCount,
+      folders: agentLibrary.folders.length
+    });
+  });
+
   socket.on("disconnect", () => {
+    if (agentSocket === socket) agentSocket = null;
+
+    io.to("dj").emit("agent-status", { online: false });
     console.log("Local DJ Agent disconnected:", socket.id);
   });
+
+  io.to("dj").emit("agent-status", { online: true });
+
+  // Ask the Agent for its current library and refresh active request matches.
+  agentRequest("agent:get-library", {}, 15000)
+    .then(data => {
+      updateAgentLibrary(data);
+      return Promise.all(requests
+        .filter(item => ["pending", "approved", "playing"].includes(item.status))
+        .map(async item => {
+          try {
+            const result = await agentRequest("agent:match", { title: item.title }, 10000);
+            item.localMatches = Array.isArray(result.matches) ? result.matches.slice(0, 5) : [];
+          } catch (error) {}
+        }));
+    })
+    .then(() => {
+      io.to("dj").emit("requests-snapshot", requests);
+      io.to("dj").emit("agent-status", {
+        online: true,
+        songCount: agentLibrary.songCount,
+        folders: agentLibrary.folders.length
+      });
+    })
+    .catch(error => console.log("Agent initial sync:", error.message));
 });
 
 async function shutdown() {
